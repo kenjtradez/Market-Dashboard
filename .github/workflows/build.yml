@@ -123,3 +123,15 @@ jobs:
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: python scripts/send_telegram.py
+
+      # Last step on purpose: the page and the brief are already out. A brief run whose Claude bias failed
+      # (bad/expired ANTHROPIC_API_KEY, API error, refusal) marks the run FAILED so GitHub emails you,
+      # instead of a green run that leaves an old bias on the page.
+      - name: Check the daily bias was written
+        if: steps.slot.outputs.send == 'true'
+        run: |
+          if [ -f "$RUNNER_TEMP/bias_failed" ]; then
+            echo "::error title=Daily bias not written::The Claude bias step failed on this brief run; the page shows the previous bias. See the 'Daily bias (Claude)' section of the Run pipeline log."
+            exit 1
+          fi
+          echo "Daily bias written."
