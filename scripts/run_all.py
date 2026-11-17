@@ -42,6 +42,15 @@ def main():
     for label, ok in results:
         print(f"  {'OK ' if ok else 'FAIL'}  {label}")
     required_ok = all(ok for (label, ok), (_, _, req) in zip(results, STEPS) if req) and len(results) == len(STEPS)
+
+    # The bias is optional so the dashboard still deploys without it, but on a brief run a failed bias
+    # must not pass silently (23 Oct - 17 Nov 2026: an invalid API key left a 3-week-old card while every
+    # run showed success). Leave a marker; the workflow's last step fails the run on it, after deploy + Telegram.
+    if os.environ.get("RUN_DAILY_BIAS") == "true" and dict(results).get("Daily bias (Claude)") is False:
+        marker = os.path.join(os.environ.get("RUNNER_TEMP", os.getcwd()), "bias_failed")
+        with open(marker, "w") as f:
+            f.write("Daily bias step failed on a brief run - see the 'Daily bias (Claude)' section of this log\n")
+        print(f"\nDaily bias FAILED on a brief run - marker written to {marker}")
     return 0 if required_ok else 1
 
 
