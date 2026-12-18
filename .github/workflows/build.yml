@@ -16,6 +16,14 @@ on:
     # Silent data refresh during US hours: Yahoo only publishes option open
     # interest while the US market is open, so this snapshot feeds the briefs.
     - cron: '23 18 * * 1-5'
+    # Opening-range breakout alerts (scripts/orb.py), each with a full build.
+    # London: 08:43 UK (range 08:00-08:15). New York: 10:13 New York time
+    # (range 09:30-09:45 ET), picked by the New York offset, not the UK one.
+    # Late enough for Yahoo's ~15-minute futures delay to cover the first bars after the range.
+    - cron: '43 7 * * 1-5'   # 08:43 BST
+    - cron: '43 8 * * 1-5'   # 08:43 GMT
+    - cron: '13 14 * * 1-5'  # 10:13 EDT
+    - cron: '13 15 * * 1-5'  # 10:13 EST
   push:
     branches: [main]
   workflow_dispatch:
@@ -24,6 +32,11 @@ on:
         description: 'Send the Telegram brief'
         type: boolean
         default: false
+      orb_alert:
+        description: 'Send an opening-range breakout alert instead'
+        type: choice
+        options: ['none', 'london', 'newyork']
+        default: 'none'
 
 permissions:
   contents: read
@@ -48,6 +61,7 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           EVENT: ${{ github.event_name }}
           MANUAL_SEND: ${{ inputs.send_telegram }}
+          MANUAL_ORB: ${{ inputs.orb_alert }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import os
@@ -55,7 +69,8 @@ jobs:
           from zoneinfo import ZoneInfo
           sched, event = os.environ["SCHEDULE"], os.environ["EVENT"]
           bst = datetime.now(ZoneInfo("Europe/London")).utcoffset().total_seconds() == 3600
-          run, send = True, False
+          edt = datetime.now(ZoneInfo("America/New_York")).utcoffset().total_seconds() == -4 * 3600
+          run, send, orb = True, False, ""
           if event == "schedule":
               hour = int(sched.split()[1])
               if hour in (5, 11):
@@ -66,10 +81,18 @@ jobs:
                   run = bst
               elif hour == 10:
                   run = not bst
+              elif hour in (7, 8):
+                  run = bst if hour == 7 else not bst
+                  orb = "london" if run else ""
+              elif hour in (14, 15):
+                  run = edt if hour == 14 else not edt
+                  orb = "newyork" if run else ""
           elif event == "workflow_dispatch":
               send = os.environ.get("MANUAL_SEND") == "true"
+              orb = os.environ.get("MANUAL_ORB", "none").replace("none", "")
           print(f"run={'true' if run else 'false'}")
           print(f"send={'true' if send else 'false'}")
+          print(f"orb={orb}")
           EOF
           cat "$GITHUB_OUTPUT"
 
@@ -123,6 +146,14 @@ jobs:
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: python scripts/send_telegram.py
+
+      - name: Send opening-range breakout alert
+        if: steps.slot.outputs.orb != ''
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: python scripts/send_telegram.py --orb=${{ steps.slot.outputs.orb }}
 
       # Last step on purpose: the page and the brief are already out. A brief run whose Claude bias failed
       # (bad/expired ANTHROPIC_API_KEY, API error, refusal) marks the run FAILED so GitHub emails you,

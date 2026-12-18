@@ -15,6 +15,7 @@ STEPS = [
     ("CFTC COT positioning",   "fetch_cot",          False),
     ("Vol & range forecast",   "calc_vol_range",     False),
     ("Band Read",              "band_read",          False),
+    ("Opening-range breakouts", "orb",               False),
     ("Economic calendar",      "fetch_events",       False),
     ("Headlines & risk",       "fetch_geopolitical", False),
     ("Headline sentiment",     "fetch_sentiment",    False),

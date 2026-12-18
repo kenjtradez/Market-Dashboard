@@ -14,6 +14,8 @@ One pipeline, one scoring model, and every output reads the same data files.
 | 10:09 | Full build, no Telegram. Captures the 10:00 London Band Read checkpoint |
 | 12:41 | Full build + Telegram brief |
 | 19:23 BST / 18:23 GMT | Full build, no Telegram. Captures option open interest, which Yahoo only publishes during US hours |
+| 08:43 | Full build + Telegram **opening-range breakout** alert for the London open |
+| 10:13 New York (15:13 GMT / 14:13 BST) | Full build + Telegram **opening-range breakout** alert for the New York open |
 
 Pushes to `main` rebuild and deploy without sending Telegram. Use **Actions → Build Market Dashboard → Run workflow** to run it by hand, and tick *Send the Telegram brief* if you want the message too.
 
@@ -28,6 +30,7 @@ GitHub cron is UTC-only. Each brief has a BST cron and a GMT cron, and the first
 | COT | `fetch_cot.py` | CFTC public API, queried by contract code, with 3 years of weekly history |
 | Vol & range | `calc_vol_range.py` | 75-day realised ranges (same as the KenJTradez indicator) from GC=F / NQ=F / 6E=F / 6J=F (inverted to USD/JPY). Gold, NAS100 and EUR/USD are calibrated to the Vol & Range Pine script; USD/JPY isn't yet |
 | Band Read | `band_read.py` | Today's position against the vol bands, looked up in `calibration/band_tables.json` (see below) |
+| Opening-range breakouts | `orb.py` | Yahoo 5-minute bars (same feeds as Band Read). London (08:00 UK) and New York (09:30 ET) opens, see below |
 | Calendar | `fetch_events.py` | ForexFactory weekly feed, shown in UK time |
 | Headlines | `fetch_geopolitical.py`, `fetch_sentiment.py` | BBC, CNBC and FXStreet RSS. Display only, not scored |
 | Score | `compute_scores.py` | See below |
@@ -74,6 +77,16 @@ The tables come from local minute data that isn't in this repo. To refresh them:
 python scripts/build_band_calibration.py "C:/Users/KIMMETIS/Desktop/vshub/data/raw data"
 git add calibration/band_tables.json && git commit -m "Refresh Band Read tables"
 ```
+
+## Opening-range breakouts
+
+`scripts/orb.py` writes `data/orb.json`, shown as an **Opening range** card under each Band Read and as one line per instrument in the brief.
+
+- **Sessions:** London open 08:00 UK and New York open 09:30 ET. **Range:** the first 15 minutes (three 5-minute bars), high = highest high, low = lowest low.
+- **Breakout:** the first completed 5-minute bar to **close** above the high (UP) or below the low (DOWN), timed at that bar's close. If price later closes through the opposite side, it's marked **FAILED**. Bars after 16:30 UK (London) or 16:00 ET (New York) don't count.
+- **Alerts:** a separate Telegram message at 08:43 UK and 10:13 New York time. Run one by hand with **Run workflow → orb_alert**, or `python scripts/send_telegram.py --orb=london --dry-run`.
+- **Feeds:** Gold is GC=F and NAS100 is NQ=F, so their ranges are in futures terms. Futures bars are about 15 minutes delayed.
+- A rule check, not a signal: not backtested and not part of the score.
 
 ## S&P 500 and Russell 2000
 

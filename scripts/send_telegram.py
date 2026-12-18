@@ -32,7 +32,8 @@ def num(v, d):
     return "—" if v is None else f"{v:,.{d}f}"
 
 
-def instrument_block(instr, label, dec, s, vr, model, band):
+def instrument_block(instr, label, dec, s, vr, model, band, orb=None):
+    orb = orb or {}
     ts = s.get("total_score")
     sig = s.get("signal", "N/A")
     ome = s.get("ome_data", {})
@@ -73,7 +74,65 @@ def instrument_block(instr, label, dec, s, vr, model, band):
         pj = br.get("projection")
         if pj:
             lines.append(f"Projected close {num(pj['close']['50'], dec)} (half of days {num(pj['close']['25'], dec)}\u2013{num(pj['close']['75'], dec)})")
+    o = orb.get(instr) or {}
+    for key, name in (("london", "London"), ("newyork", "NY")):
+        r = o.get(key) or {}
+        if r.get("break"):
+            b = r["break"]
+            lines.append(f"ORB {name}: {escape(r['status'])} {b['time_uk']} @ {num(b['close'], dec)} "
+                         f"(range {num(r['range_low'], dec)}\u2013{num(r['range_high'], dec)})")
+        elif r.get("status") == "INSIDE":
+            lines.append(f"ORB {name}: inside {num(r['range_low'], dec)}\u2013{num(r['range_high'], dec)}")
     return "\n".join(lines)
+
+
+ORB_ICON = {"UP": "\U0001f7e2\u25b2", "DOWN": "\U0001f534\u25bc", "UP FAILED": "\u26aa\u25b2", "DOWN FAILED": "\u26aa\u25bc"}
+
+
+def orb_line(label, dec, r):
+    """One instrument, one session, for the ORB alert and the brief."""
+    st = r.get("status", "\u2014")
+    rng = f"{num(r.get('range_low'), dec)}\u2013{num(r.get('range_high'), dec)}"
+    b = r.get("break")
+    if b:
+        line = (f"{ORB_ICON.get(st, '')} <b>{label}</b> {escape(st)} {b['time_uk']} @ {num(b['close'], dec)} "
+                f"({b['beyond_pct']:.2f}% beyond) \u00b7 range {rng}")
+        if b.get("failed_uk"):
+            line += f" \u00b7 failed: closed {'below the low' if b['side'] == 'UP' else 'above the high'} at {b['failed_uk']}"
+        if "price" in r:
+            line += f" \u00b7 now {num(r['price'], dec)}"
+        return line
+    if st == "INSIDE":
+        return f"\u25c6 <b>{label}</b> inside {rng} \u00b7 now {num(r.get('price'), dec)}"
+    note = (" \u2014 " + escape(r["note"])) if r.get("note") else ""
+    return f"\u25c7 <b>{label}</b> {escape(st.lower())}{note}"
+
+
+def build_orb_message(session_key, page_url):
+    orb = load("orb.json")
+    if not orb.get("instruments"):
+        return None
+    sess = next((x for x in orb.get("sessions", []) if x["key"] == session_key), None)
+    if not sess:
+        return None
+    first = next(iter(orb["instruments"].values()))
+    open_uk = (first.get(session_key) or {}).get("open_uk", "")
+    parts = [f"<b>\u26a1 Opening-range breakouts \u2014 {escape(sess['label'])}</b>",
+             f"{datetime.now(UK):%a %d %b %H:%M} UK \u00b7 range = first {orb.get('or_minutes', 15)} min from {open_uk} UK", ""]
+    broke = 0
+    for instr, label, dec in INSTRUMENTS:
+        d = orb["instruments"].get(instr) or {}
+        if "error" in d:
+            parts.append(f"\u25c7 <b>{label}</b> {escape(d['error'])}")
+            continue
+        r = d.get(session_key) or {}
+        broke += bool(r.get("break"))
+        parts.append(orb_line(label, dec, r))
+    parts.insert(2, f"{broke} of {len(INSTRUMENTS)} closed outside their range")
+    if page_url:
+        parts.append(f"\n<a href=\"{escape(page_url, quote=True)}\">Dashboard</a>")
+    parts.append("<i>Close beyond the range on 5-min bars; futures ~15 min delayed. A rule check, not a trade signal.</i>")
+    return "\n".join(parts)
 
 
 def build_message(page_url):
@@ -83,6 +142,7 @@ def build_message(page_url):
     model = scores.get("model", {})
     vr = load("vol_range.json").get("instruments", {})
     band = load("band_read.json").get("instruments", {})
+    orb = load("orb.json").get("instruments", {})
     now = datetime.now(UK)
 
     parts = [f"<b>\U0001f4ca Market Brief</b> — {now:%a %d %b %H:%M} UK",
@@ -99,7 +159,7 @@ def build_message(page_url):
             parts.append(f"\U0001f4c5 {escape(db['events'])}")
         parts.append("")
     for instr, label, dec in INSTRUMENTS:
-        parts.append(instrument_block(instr, label, dec, scores["instruments"].get(instr, {}), vr, model, band))
+        parts.append(instrument_block(instr, label, dec, scores["instruments"].get(instr, {}), vr, model, band, orb))
         parts.append("")
 
     events = []
@@ -146,7 +206,14 @@ def chunks(text):
 def run():
     token = os.environ.get("TG_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TG_CHAT") or os.environ.get("TELEGRAM_CHAT_ID")
-    msg = build_message(os.environ.get("PAGE_URL", ""))
+    orb_session = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--orb=")), None)
+    if orb_session:
+        msg = build_orb_message(orb_session, os.environ.get("PAGE_URL", ""))
+        if msg is None:
+            print(f"No orb.json data for session '{orb_session}' — cannot build ORB alert")
+            return False
+    else:
+        msg = build_message(os.environ.get("PAGE_URL", ""))
     if msg is None:
         print("No scores data — cannot build brief")
         return False

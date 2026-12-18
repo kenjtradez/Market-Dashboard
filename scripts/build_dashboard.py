@@ -397,6 +397,47 @@ def projection_html(br, dec):
               </div>"""
 
 
+ORB_COLOR = {"UP": "var(--long)", "DOWN": "var(--short)"}
+
+
+def orb_html(instr, orb):
+    """Opening-range breakout card: London and New York opens (scripts/orb.py)."""
+    data = (orb.get("instruments") or {}).get(instr)
+    if not data:
+        return ""
+    if "error" in data:
+        return f'<div class="orb-card"><div class="band-head"><span class="band-label">Opening range</span><span class="band-status">{escape(data["error"])}</span></div></div>'
+    dec = BAND_DECIMALS.get(instr, 2)
+    f = lambda v: f"{v:,.{dec}f}"
+    rows = ""
+    for s in orb.get("sessions", []):
+        r = data.get(s["key"]) or {}
+        st = r.get("status", "\u2014")
+        col = ORB_COLOR.get(st.split()[0], "var(--muted)") if "FAILED" not in st else "var(--muted)"
+        rng = f'{f(r["range_low"])} \u2013 {f(r["range_high"])}' if "range_high" in r else "\u2014"
+        b = r.get("break")
+        if b:
+            detail = (f'closed {"above" if b["side"] == "UP" else "below"} at {b["time_uk"]} UK, {f(b["close"])} '
+                      f'({b["beyond_pct"]:.2f}% beyond)')
+            if b.get("failed_uk"):
+                detail += f' &middot; failed: closed {"below the low" if b["side"] == "UP" else "above the high"} at {b["failed_uk"]}'
+        else:
+            detail = escape(r.get("note", "no close outside the range yet"))
+        now_txt = f'{f(r["price"])} at {r["as_of_uk"]}' if "price" in r else "\u2014"
+        rows += (f'<div class="orb-row"><span class="orb-sess">{escape(s["label"])} <i>{r.get("open_uk", "")}</i></span>'
+                 f'<span class="orb-status" style="color:{col}">{escape(st)}</span>'
+                 f'<span class="orb-rng">{rng}</span><span class="orb-now">{now_txt}</span>'
+                 f'<span class="orb-detail">{detail}</span></div>')
+    return f"""
+            <div class="orb-card">
+              <div class="band-head"><span class="band-label">Opening range ({orb.get("or_minutes", 15)} min)</span>
+                <span class="band-asof">{escape(data.get("feed", ""))} &middot; read {escape(str(orb.get("generated", ""))[11:16])} UK</span></div>
+              <div class="orb-row orb-hdr"><span>Session</span><span>Status</span><span>Range</span><span>Last</span><span></span></div>
+              {rows}
+              <div class="band-foot">Breakout = first completed 5-minute bar to close outside the first {orb.get("or_minutes", 15)} minutes' high/low. Futures feeds are about 15 minutes delayed. A rule check, not a signal and not part of the score.</div>
+            </div>"""
+
+
 BIAS_COLOR = {"Up": "var(--long)", "Mild up": "var(--long)", "Down": "var(--short)",
               "Mild down": "var(--short)", "Neutral": "var(--muted)"}
 BIAS_ARROW = {"Up": "\u25b2", "Mild up": "\u25b3", "Down": "\u25bc", "Mild down": "\u25bd", "Neutral": "\u25c6"}
@@ -453,6 +494,7 @@ def run():
     sentiment = load_json(os.path.join(DATA_DIR, "sentiment.json")).get("instruments", {})
     geopolitical = load_json(os.path.join(DATA_DIR, "geopolitical.json"))
     band_reads = load_json(os.path.join(DATA_DIR, "band_read.json")).get("instruments", {})
+    orb_data = load_json(os.path.join(DATA_DIR, "orb.json"))
     daily_bias = load_json(os.path.join(DATA_DIR, "daily_bias.json"))
 
     overall = scores.get("overall", {})
@@ -819,6 +861,7 @@ def run():
               <span class="bl-text">{bottom_line}</span>
             </div>
 {band_read_html(instr, band_reads.get(instr))}
+{orb_html(instr, orb_data)}
 
             <div class="analysis-signal-section">
               <div class="signal-detail-header">
@@ -1021,6 +1064,13 @@ def run():
   .lg-range {{ background: var(--accent); opacity: 0.35; }}
   .lg-chk {{ background: var(--gold); border-radius: 50% !important; width: 8px !important; height: 8px !important; }}
   .lg-now {{ background: var(--text); border-radius: 50% !important; width: 8px !important; height: 8px !important; }}
+  .orb-card {{ background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.8rem 0.9rem; margin: 0.75rem 1rem 0; }}
+  .orb-row {{ display: grid; grid-template-columns: 7rem 7rem 11rem 9rem 1fr; gap: 0.6rem; align-items: baseline; padding: 0.35rem 0; border-bottom: 1px solid var(--border); font-family: 'IBM Plex Mono', monospace; font-size: 0.65rem; color: var(--text); }}
+  .orb-hdr {{ font-size: 0.5rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-top: 0.5rem; }}
+  .orb-sess i {{ font-style: normal; color: var(--muted); }}
+  .orb-status {{ font-weight: 600; }}
+  .orb-detail {{ font-family: inherit; color: var(--muted); }}
+  @media (max-width: 760px) {{ .orb-row {{ grid-template-columns: 1fr 1fr; }} .orb-detail {{ grid-column: 1 / -1; }} .orb-hdr {{ display: none; }} }}
   .band-chk-line {{ font-family: 'IBM Plex Mono', monospace; font-size: 0.62rem; color: var(--muted); margin-top: 0.4rem; }}
   .band-proj {{ position: absolute; top: -4px; height: 8px; background: var(--gold); opacity: 0.35; border-radius: 3px; }}
   .lg-proj {{ background: var(--gold); opacity: 0.35; }}
